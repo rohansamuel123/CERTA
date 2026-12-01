@@ -29,13 +29,13 @@ JSON or MPS → canonical sparse LP → preprocessed problem → PDHG iterations
 
 CERTA rewrites the input in standard form, **minimize cᵀx subject to Ax = b and x ≥ 0**. It preserves a map back to the original variables and equations. Sparse storage keeps the coefficients that are actually present, which matters when most matrix entries are zero.
 
-| Component | Role |
-| --- | --- |
-| **PDHG** · Primal-Dual Hybrid Gradient | Updates the decision variables and dual multipliers using sparse matrix-vector products. It is implemented in Python and native C++. |
-| **CPAR** · Certificate-Guided Predictive Adaptive Refinement | Uses recent progress and measured costs to decide whether to keep iterating or try a different action. |
-| **GSCR** · Graph-Based Selective Constraint Refinement | Starts from larger residuals, selects a local group of related variables and constraints, and tries a smaller correction. CERTA evaluates the full problem before accepting it. |
-| **CAMP** · Certificate-Driven Adaptive Mixed Precision | Can start working in FP32 and switch to FP64 when the diagnostics justify it. |
-| **Independent verifier** | Reconstructs the standard problem from the original model and checks the candidate. It can also check exact rational certificates and supported witnesses on small instances. |
+| Component                                                    | Role                                                                                                                                                                            |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **PDHG** · Primal-Dual Hybrid Gradient                       | Updates the decision variables and dual multipliers using sparse matrix-vector products. It is implemented in Python and native C++.                                            |
+| **CPAR** · Certificate-Guided Predictive Adaptive Refinement | Uses recent progress and measured costs to decide whether to keep iterating or try a different action.                                                                          |
+| **GSCR** · Graph-Based Selective Constraint Refinement       | Starts from larger residuals, selects a local group of related variables and constraints, and tries a smaller correction. CERTA evaluates the full problem before accepting it. |
+| **CAMP** · Certificate-Driven Adaptive Mixed Precision       | Can start working in FP32 and switch to FP64 when the diagnostics justify it.                                                                                                   |
+| **Independent verifier**                                     | Reconstructs the standard problem from the original model and checks the candidate. It can also check exact rational certificates and supported witnesses on small instances.   |
 
 A **primal residual** describes how closely the constraints are satisfied. A **dual residual** measures violations of the dual constraints. The **duality gap** compares the primal and dual objective values. Numerical verification uses configured tolerances. Exact optimality requires a successful exact check, including feasibility and matching objective bounds. An iteration or time limit is a separate outcome and does not by itself establish that the model is infeasible. [Algorithm and verification details](docs/algorithms.md)
 
@@ -89,14 +89,14 @@ python -m certa.cli benchmark --suite synthetic --repeats 2 --time-limit 0.5 --o
 
 ## Results and current limits
 
-| Included benchmark | Result |
-| --- | --- |
-| Total records | 60 |
-| Executable attempts | 48, of which 20 verified and 28 reached the iteration limit |
-| CUDA configurations | 12 recorded as unavailable |
-| Fixed CPU PDHG | 2 of 6 verified, median runtime about 0.151 s across all six attempts |
-| Full CERTA | 2 of 6 verified, median runtime about 0.203 s across all six attempts |
-| HiGHS reference | 6 of 6 verified, median runtime about 0.003 s |
+| Included benchmark  | Result                                                                |
+| ------------------- | --------------------------------------------------------------------- |
+| Total records       | 60                                                                    |
+| Executable attempts | 48, of which 20 verified and 28 reached the iteration limit           |
+| CUDA configurations | 12 recorded as unavailable                                            |
+| Fixed CPU PDHG      | 2 of 6 verified, median runtime about 0.151 s across all six attempts |
+| Full CERTA          | 2 of 6 verified, median runtime about 0.203 s across all six attempts |
+| HiGHS reference     | 6 of 6 verified, median runtime about 0.003 s                         |
 
 The median runtimes include attempts that hit the iteration limit. The results apply to this small seeded suite and host and leave any general speed advantage unestablished. A performance comparison should show both verified counts and runtime, and reserve speedup calculations for runs that pass the same verification criteria. [Measured summary](examples/benchmark-results.md) · [Benchmark plot](examples/benchmark-results.png) · [Experimental methodology](docs/evaluation.md)
 
@@ -106,13 +106,13 @@ The latest recorded Windows validation passed **17 tests**, with CUDA hardware t
 
 Use the transport example as the main demo. It is quick to explain, has a known answer, and lets the audience see how a result becomes verified.
 
-| Time | What to show | What to say |
-| --- | --- | --- |
-| 0:00–0:45 | Transport problem and four routes | “Our goal is to meet demand at minimum cost. This example has a known optimum of 16.” |
-| 0:45–1:45 | Solver flow and components | “PDHG proposes a solution. Residuals and progress inform adaptive actions, and an independent checker reviews the result.” |
-| 1:45–3:45 | Workspace → live monitor → certificate | “Here are the actual objective and residuals from this run. I can download the certificate and ask the verifier to check it separately.” |
-| 3:45–4:30 | Saved adaptive experiment | “This event shows where the solver tried a local correction or increased precision. The history records which action it took and what followed.” |
-| 4:30–5:30 | Measured benchmark and next research step | “Fixed CPU PDHG and CERTA each verified two of six attempts. The next comparison needs a larger test set and a validated GPU build.” |
+| Time      | What to show                              | What to say                                                                                                                                      |
+| --------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 0:00–0:45 | Transport problem and four routes         | “Our goal is to meet demand at minimum cost. This example has a known optimum of 16.”                                                            |
+| 0:45–1:45 | Solver flow and components                | “PDHG proposes a solution. Residuals and progress inform adaptive actions, and an independent checker reviews the result.”                       |
+| 1:45–3:45 | Workspace → live monitor → certificate    | “Here are the actual objective and residuals from this run. I can download the certificate and ask the verifier to check it separately.”         |
+| 3:45–4:30 | Saved adaptive experiment                 | “This event shows where the solver tried a local correction or increased precision. The history records which action it took and what followed.” |
+| 4:30–5:30 | Measured benchmark and next research step | “Fixed CPU PDHG and CERTA each verified two of six attempts. The next comparison needs a larger test set and a validated GPU build.”             |
 
 Before presenting, confirm the dashboard starts, run the transport case once, and reopen the completed run from **Experiment history**. Save a localized run in advance if you plan to show graph corrections or a precision switch. If the dashboard is unavailable during the presentation, run the two CLI solve and verify commands. If time is short, show the transport certificate and the saved benchmark table.
 
@@ -124,4 +124,3 @@ Before presenting, confirm the dashboard starts, run the transport case once, an
 - **Why might FP32 change to FP64?** Precision can affect progress and residual calculations. CERTA compares working-precision and higher-precision diagnostics before acting.
 - **Is it faster?** The measured suite is too small to establish a general speed advantage. It does show which runs verified, where attempts reached their limits, and when adaptive actions occurred.
 - **Did it run on the GPU?** The demonstrated and measured runs used CPU execution. The CUDA backend still needs a compiled build and hardware parity check.
-
