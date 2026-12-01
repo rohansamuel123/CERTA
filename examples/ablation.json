@@ -1,0 +1,9 @@
+{
+  "repeats": 2,
+  "solver": {"backend": "cpu", "time_limit": 0.5, "max_iterations": 3000},
+  "problems": [
+    {"rows": 20, "variables": 32, "density": 0.08, "seed": 17, "family": "sparse"},
+    {"rows": 20, "variables": 32, "density": 0.08, "seed": 18, "family": "localized", "spread": 3},
+    {"rows": 20, "variables": 32, "density": 0.08, "seed": 19, "family": "degenerate"}
+  ]
+}
