@@ -1,0 +1,12 @@
+{
+  "name": "Simple diet (minimum cost)",
+  "A": [
+    [1, 3],
+    [2, 2]
+  ],
+  "b": [9, 8],
+  "c": [2, 3],
+  "senses": [">=", ">="],
+  "bounds": [[0, null], [0, null]],
+  "direction": "min"
+}

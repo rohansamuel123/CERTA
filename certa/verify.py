@@ -8,6 +8,8 @@ import json
 import math
 
 import numpy as np
+from scipy import sparse
+from scipy.optimize import linprog
 
 from . import __version__
 from .model import standardize
@@ -81,6 +83,64 @@ def exact_check(problem, standard, x, y, kind):
         if primal == dual:
             output["status"] = "OPTIMAL_CERTIFIED"
     return output
+
+
+def discover_witness(problem, kind, tolerance=None, size_limit=20000):
+    """Find a supported exact-class witness using an independent LP phase."""
+    standard = standardize(problem)
+    m, n = standard.A.shape
+    if m + n + standard.A.nnz > size_limit:
+        raise ValueError("Witness discovery exceeds the configured size limit")
+
+    if kind == "infeasible":
+        result = linprog(
+            np.zeros(m),
+            A_ub=sparse.vstack((-standard.A.T, sparse.csr_matrix(standard.b.reshape(1, -1))),
+                               format="csr"),
+            b_ub=np.r_[np.zeros(n), -1.0],
+            bounds=[(None, None)] * m,
+            method="highs",
+        )
+        if result.success:
+            y = np.asarray(result.x, dtype=float)
+            doc = certificate(problem, [], y.tolist(), tolerance or Tolerances(), "fp64", kind="infeasible")
+            checked = verify(problem, doc, exact=True)
+            if checked["status"] == "INFEASIBLE_CERTIFIED":
+                return doc
+        return None
+
+    if kind == "unbounded":
+        feasible = linprog(
+            np.zeros(n),
+            A_eq=standard.A,
+            b_eq=standard.b,
+            bounds=[(0, None)] * n,
+            method="highs",
+        )
+        if not feasible.success:
+            return None
+        result = linprog(
+            np.zeros(n),
+            A_ub=np.atleast_2d(standard.c),
+            b_ub=np.array([-1.0]),
+            A_eq=standard.A,
+            b_eq=standard.b,
+            bounds=[(0, None)] * n,
+            method="highs",
+        )
+        if result.success:
+            ray = np.asarray(result.x, dtype=float)
+            x = np.asarray(feasible.x, dtype=float)
+            doc = certificate(problem, x.tolist(), ray.tolist(),
+                              tolerance or Tolerances(), "fp64", kind="unbounded")
+            checked = verify(problem, doc, exact=True)
+            if checked["status"] == "UNBOUNDED_CERTIFIED":
+                return doc
+        return None
+
+    raise ValueError("Unknown witness kind")
+
+
 
 
 def inspect(problem, document, *, exact=False, tolerance=None):

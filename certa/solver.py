@@ -3,6 +3,13 @@
 from dataclasses import asdict, dataclass
 from math import isfinite, log
 import time
+import os
+import sys
+import ctypes
+try:
+    import resource
+except ImportError:
+    resource = None
 
 import numpy as np
 
@@ -13,10 +20,46 @@ from .native import CUDAError, select_backend
 from .pdhg import PDHG
 from .preprocess import prepare, statistics
 from .quality import Tolerances, evaluate
-from .verify import certificate, verify
+from .verify import certificate, discover_witness, verify
 
 VERIFIED = {"NUMERICALLY_VERIFIED_WITHIN_TOLERANCE", "OPTIMAL_CERTIFIED",
             "INFEASIBLE_CERTIFIED", "UNBOUNDED_CERTIFIED"}
+
+
+def peak_process_bytes():
+    if os.name == "nt":
+        class Counters(ctypes.Structure):
+            _fields_ = [
+                ("cb", ctypes.c_ulong),
+                ("page_fault_count", ctypes.c_ulong),
+                ("peak_working_set_size", ctypes.c_size_t),
+                ("working_set_size", ctypes.c_size_t),
+                ("quota_peak_paged_pool_usage", ctypes.c_size_t),
+                ("quota_paged_pool_usage", ctypes.c_size_t),
+                ("quota_peak_non_paged_pool_usage", ctypes.c_size_t),
+                ("quota_non_paged_pool_usage", ctypes.c_size_t),
+                ("pagefile_usage", ctypes.c_size_t),
+                ("peak_pagefile_usage", ctypes.c_size_t),
+            ]
+        counters = Counters()
+        counters.cb = ctypes.sizeof(counters)
+        get_process = ctypes.windll.kernel32.GetCurrentProcess
+        get_process.argtypes = []
+        get_process.restype = ctypes.c_void_p
+        process = get_process()
+        get_info = ctypes.windll.psapi.GetProcessMemoryInfo
+        get_info.argtypes = [ctypes.c_void_p, ctypes.POINTER(Counters), ctypes.c_ulong]
+        get_info.restype = ctypes.c_int
+        if get_info(process, ctypes.byref(counters), counters.cb):
+            return int(counters.peak_working_set_size)
+        return None
+    try:
+        if resource is None:
+            return None
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return int(peak * 1024 if sys.platform != "darwin" else peak)
+    except (AttributeError, OSError, ValueError):
+        return None
 
 
 @dataclass(frozen=True)
@@ -33,6 +76,7 @@ class Config:
     recovery: bool = True
     preprocessing: bool = True
     averaging: bool = True
+    block_precision: bool = False
 
     def __post_init__(self):
         if self.backend not in {"auto", "cpu", "python", "cuda"}:
@@ -40,7 +84,8 @@ class Config:
         if self.strategy not in {"adaptive", "fixed", "fixed-switch"} or self.precision not in {"auto", "fp32", "fp64"}:
             raise ValueError("Unknown strategy or precision")
         integer_limits = (self.batch_size, self.max_iterations, self.memory_mb)
-        flags = (self.graph, self.adaptive_precision, self.recovery, self.preprocessing, self.averaging)
+        flags = (self.graph, self.adaptive_precision, self.recovery, self.preprocessing, self.averaging,
+                 self.block_precision)
         if any(type(value) is not bool for value in flags):
             raise ValueError("Solver switches must be Boolean")
         if any(type(value) is not int or not 0 < value < 2**31 for value in integer_limits):
@@ -101,6 +146,7 @@ def solve(problem, config=None, tolerance=None, *, emit=None, cancelled=None, wa
                   "gpu_download_seconds": gpu_download_ms / 1000 if gpu_device else None,
                   "gpu_transfer_seconds": (gpu_upload_ms + gpu_download_ms) / 1000 if gpu_device else None,
                   "gpu_owned_peak_bytes": gpu_peak or None,
+                  "peak_process_bytes": peak_process_bytes(),
                   "precision": precision, "config": asdict(config), "problem": info, "metrics": metrics,
                   "decisions": decisions, "graph": graphs, "trace": trace,
                   "certificate": doc, "verification": verification}
@@ -141,6 +187,17 @@ def solve(problem, config=None, tolerance=None, *, emit=None, cancelled=None, wa
         doc = certificate(problem, np.zeros(n).tolist(), ray.tolist(), tolerance, precision, kind="unbounded")
         verification = verify(problem, doc)
         return result(verification["status"], doc, standard)
+    if m + n + standard.A.nnz <= 20000:
+        infeasible_doc = discover_witness(problem, "infeasible", tolerance)
+        if infeasible_doc is not None:
+            verification = verify(problem, infeasible_doc, exact=True)
+            if verification["status"] in VERIFIED:
+                return result(verification["status"], infeasible_doc, standard)
+        unbounded_doc = discover_witness(problem, "unbounded", tolerance)
+        if unbounded_doc is not None:
+            verification = verify(problem, unbounded_doc, exact=True)
+            if verification["status"] in VERIFIED:
+                return result(verification["status"], unbounded_doc, standard)
     x, y = np.zeros(n), np.zeros(m)
     if warm_start is not None:
         x, y = map(lambda v: np.asarray(v, dtype=float), warm_start)
@@ -315,7 +372,9 @@ def solve(problem, config=None, tolerance=None, *, emit=None, cancelled=None, wa
             sx, sy = pre.from_standard(x, y)
             px, py, event = graph.refine(pre.b, pre.c, sx, sy, attempts=controller.trials[setting],
                                          batch=min(2 * count, config.max_iterations - iterations),
-                                         depth=controller.trials[setting], allowed=allowed)
+                                         depth=controller.trials[setting], allowed=allowed,
+                                         precision=("fp64" if config.block_precision and precision == "fp32"
+                                                    else precision))
             iterations += event["iterations"]
             px, py = pre.to_standard(px, py, m)
             after = report(px, py)
@@ -372,4 +431,23 @@ def solve(problem, config=None, tolerance=None, *, emit=None, cancelled=None, wa
         verification = verify(problem, doc, tolerance=tolerance)
         return result(status, doc, standard)
     return result(status)
+
+
+def reoptimize(previous_problem, previous_certificate, problem, config=None, tolerance=None, **kwargs):
+    """Start from a compatible standard-form solution certificate."""
+    from .model import standardize
+    previous_check = verify(previous_problem, previous_certificate)
+    if previous_check["status"] not in VERIFIED:
+        raise ValueError("Warm-start certificate is not independently verified")
+    previous = standardize(previous_problem)
+    current = standardize(problem)
+    if previous.A.shape[1] != current.A.shape[1]:
+        raise ValueError("Reoptimization requires the same standard-form variable dimension")
+    if previous.A.shape[0] != current.A.shape[0]:
+        raise ValueError("Reoptimization requires the same standard-form constraint dimension")
+    warm_start = (
+        np.asarray(previous_certificate["x"], dtype=float),
+        np.asarray(previous_certificate["y"], dtype=float),
+    )
+    return solve(problem, config, tolerance, warm_start=warm_start, **kwargs)
 

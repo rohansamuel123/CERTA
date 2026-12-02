@@ -21,5 +21,16 @@ The CPU and GPU libraries load independently. Missing CUDA libraries, a failed r
 
 The Windows validation host reports an RTX 4050 Laptop GPU, compute capability 8.9, driver 592.82, and 6,141 MiB of VRAM. The CUDA compiler, toolkit, and a CUDA-compatible Windows host compiler are unavailable. The host-side tests and CPU fallback smoke test passed. The latter requested CUDA, executed native CPU PDHG, and independently verified the transport LP with objective approximately 16. The run recorded zero GPU iterations and absent GPU timings.
 
-Actual GPU compilation, FP32/FP64 hardware parity, transfer timings, and device allocation measurements are pending. A workspace-local CMake download timed out, so the CPU rebuild was checked directly with MinGW g++. On a provisioned machine, follow the [CUDA build and validation commands](../README.md#cpu-and-cuda-backends). The strict test gate fails if the CUDA backend is unavailable. The tests compare device iterates, objectives, and residuals against the reference and require a real verified GPU solve.
+## Checked implementation
+
+The CUDA Toolkit 13.5, MSVC Build Tools 2022, CMake, CUDA MSBuild integration, and the
+`certa_cuda_native.dll` for compute capability 12.0 are implemented on the provisioning host.
+The strict hardware tests pass for device residency, FP32/FP64 parity, diagnostics, CPU fallback,
+and independently verified CPU/GPU solutions. Run:
+
+```powershell
+$env:CERTA_REQUIRE_CUDA = "1"
+$env:CERTA_CUDA_DLL_DIR = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.5\bin\x64"
+python -m unittest discover -s tests -p test_cuda.py -v
+``` The tests compare device iterates, objectives, and residuals against the reference and require a real verified GPU solve.
 

@@ -7,8 +7,10 @@ import unittest
 from fastapi.testclient import TestClient
 
 from certa.api import create_app
-from certa.benchmark import generate, run_suite, to_csv
+from certa.benchmark import executable_baseline, generate, run_suite, to_csv
 from certa.solver import Config, solve
+from certa.quality import Tolerances
+from certa.model import parse_problem
 
 
 class IntegrationTests(unittest.TestCase):
@@ -51,6 +53,18 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(len(outcome["records"]), 10)
         self.assertIn("HiGHS", to_csv(outcome))
         json.dumps(outcome, allow_nan=False)
+
+    def test_executable_baseline_protocol(self):
+        import sys
+        lp = parse_problem({"A": [[1, 1]], "b": [3], "c": [1, 2]})
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory, "baseline.py")
+            script.write_text("import json,sys; "
+                              "print(json.dumps({'status':'NUMERICALLY_VERIFIED_WITHIN_TOLERANCE',"
+                              "'x':[3,0],'y':[1],'iterations':1}))",
+                              encoding="utf-8")
+            outcome = executable_baseline(lp, Tolerances(), 1, f'"{sys.executable}" "{script}"', "TestBaseline")
+        self.assertEqual(outcome["status"], "NUMERICALLY_VERIFIED_WITHIN_TOLERANCE")
 
     def test_zero_point_unbounded_witness(self):
         problem, _ = generate(3, 4, 0.2, 1, "unbounded")

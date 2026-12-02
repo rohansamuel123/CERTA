@@ -10,7 +10,8 @@ from certa.model import parse_problem, standardize
 from certa.native import capabilities, select_backend
 from certa.pdhg import PDHG
 from certa.preprocess import prepare
-from certa.solver import Config, solve
+from certa.solver import Config, reoptimize, solve
+from certa.verify import verify
 
 
 class AdaptiveTests(unittest.TestCase):
@@ -80,6 +81,21 @@ class AdaptiveTests(unittest.TestCase):
         self.assertEqual(result["status"], "NUMERICALLY_VERIFIED_WITHIN_TOLERANCE")
         self.assertEqual(result["decisions"][0]["action"], "recover")
         self.assertEqual(result["precision"], "fp64")
+
+    def test_reoptimization_warm_start_and_telemetry(self):
+        previous = parse_problem({"A": [[1, 1]], "b": [3], "c": [1, 2]})
+        first = solve(previous, Config(backend="python"))
+        changed = parse_problem({"A": [[1, 1]], "b": [4], "c": [1, 2]})
+        result = reoptimize(previous, first["certificate"], changed, Config(backend="python"))
+        self.assertEqual(result["status"], "NUMERICALLY_VERIFIED_WITHIN_TOLERANCE")
+        self.assertGreater(result["peak_process_bytes"], 0)
+
+    def test_block_precision_marker(self):
+        lp, _ = generate(20, 32, 0.08, 17, "localized", 3)
+        result = solve(lp, Config(backend="python", max_iterations=4000, time_limit=5,
+                                 block_precision=True))
+        if result["graph"]:
+            self.assertIn(result["graph"][0]["precision"], {"fp32", "fp64"})
 
     def test_native_parity(self):
         lp = parse_problem({"A": [[3, 1], [2, 4]], "b": [3, 4], "c": [1, 2]})

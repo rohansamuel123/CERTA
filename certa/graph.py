@@ -46,7 +46,7 @@ class Graph:
                         queued.add(neighbor)
         return ranked, sorted(map(int, affected)), sorted(variables)
 
-    def refine(self, rhs, cost, x, y, *, attempts, batch, depth, allowed):
+    def refine(self, rhs, cost, x, y, *, attempts, batch, depth, allowed, precision="fp64"):
         residual = self.csr @ x - rhs
         started = time.perf_counter()
         m, n = self.csr.shape
@@ -56,6 +56,7 @@ class Graph:
             depth=depth, seeds=min(16, attempts * 2), allowed=allowed
         )
         event = {"seeds": seeds, "rows": rows, "variables": cols,
+                 "precision": precision,
                  "residual_rank": [{"row": i, "score": float(abs(residual[i]) / self.row_scale[i])}
                                    for i in seeds],
                  "edges": [], "selection_seconds": time.perf_counter() - started,
@@ -65,7 +66,7 @@ class Graph:
         started = time.perf_counter()
         matrix = self.csr[:, cols][rows].tocsr()
         sub_rhs = matrix @ x[cols] - residual[rows]
-        reduced = PDHG(matrix, sub_rhs, cost[cols], x=x[cols], y=y[rows])
+        reduced = PDHG(matrix, sub_rhs, cost[cols], precision=precision, x=x[cols], y=y[rows])
         for _ in range(batch):
             if not allowed():
                 break

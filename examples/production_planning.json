@@ -1,0 +1,12 @@
+{
+  "name": "Production planning (minimum cost)",
+  "A": [
+    [1, 1],
+    [2, 1]
+  ],
+  "b": [4, 6],
+  "c": [3, 2],
+  "senses": [">=", ">="],
+  "bounds": [[0, null], [0, null]],
+  "direction": "min"
+}

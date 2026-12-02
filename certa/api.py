@@ -44,6 +44,8 @@ class Start(BaseModel):
     problem_id: str
     config: dict[str, Any] = Field(default_factory=dict)
     tolerances: dict[str, float] = Field(default_factory=dict)
+    warm_start_certificate: dict[str, Any] | None = None
+    warm_start_problem_id: str | None = None
 
 
 class Benchmark(Start):
@@ -175,6 +177,20 @@ class Jobs:
         if config.max_iterations > 250000 or config.time_limit > 120 or config.memory_mb > 2048 or config.batch_size > 1024:
             raise ValueError("Run exceeds server iteration, time, batch, or memory limits")
         tolerance = Tolerances(**request.tolerances)
+        warm_start = None
+        if getattr(request, "warm_start_certificate", None) is not None:
+            from .verify import verify
+            previous = request.warm_start_certificate
+            previous_problem = (self.store.problem(request.warm_start_problem_id)
+                                if getattr(request, "warm_start_problem_id", None)
+                                else problem)
+            checked = verify(previous_problem, previous)
+            if checked["status"] not in {"NUMERICALLY_VERIFIED_WITHIN_TOLERANCE", "OPTIMAL_CERTIFIED",
+                                         "INFEASIBLE_CERTIFIED", "UNBOUNDED_CERTIFIED"}:
+                raise ValueError("Warm-start certificate is not independently verified")
+            if previous["kind"] != "solution":
+                raise ValueError("Warm starts require a solution certificate")
+            warm_start = (previous["x"], previous["y"])
         identity = uuid4().hex
         with self.lock:
             if len(self.active) >= 4:
@@ -184,11 +200,12 @@ class Jobs:
                 db.execute("""INSERT INTO jobs (id,problem_id,kind,status,created,settings) VALUES (?,?,?,?,?,?)""",
                            (identity, request.problem_id, kind, "QUEUED", timestamp(), json_text(request.model_dump())))
             self.active[identity] = task
-        self.pool.submit(self.run, identity, kind, problem, config, tolerance, task, getattr(request, "repeats", 1),
+        self.pool.submit(self.run, identity, kind, problem, config, tolerance, warm_start, task,
+                         getattr(request, "repeats", 1),
                          self.store.problem(request.problem_id, meta=True)["generator"] or {})
         return self.store.job(identity)
 
-    def run(self, identity, kind, problem, config, tolerance, task, repeats, metadata):
+    def run(self, identity, kind, problem, config, tolerance, warm_start, task, repeats, metadata):
         def emit(event, item):
             with self.lock:
                 if len(task["events"]) < 40000:
@@ -199,7 +216,8 @@ class Jobs:
             with self.store.connect() as db:
                 db.execute("UPDATE jobs SET status='RUNNING' WHERE id=?", (identity,))
             if kind == "solver":
-                output = solve(problem, config, tolerance, emit=emit, cancelled=task["cancel"].is_set)
+                output = solve(problem, config, tolerance, emit=emit, cancelled=task["cancel"].is_set,
+                               warm_start=warm_start)
             else:
                 output = run_suite([(problem, metadata)], repeats=repeats, config=config, tolerance=tolerance,
                                    emit=lambda item: emit("benchmark", item), cancelled=task["cancel"].is_set)

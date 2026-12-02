@@ -9,13 +9,17 @@
 - [x] Seeded synthetic generation, experimental baselines and ablations, repeated runs, JSON/CSV/Markdown reports, plot exports, and measured example artifacts in `examples/`.
 - [x] CLI, FastAPI, SQLite persistence, server-sent progress, cancellation, and React dashboard with connected solver, certificate, graph, decision, and benchmark views.
 - [x] Seventeen automated tests passed on Windows after the Phase 3 changes, including C++ CPU parity and CUDA fallback regression tests. The existing Vite build and browser solve/certificate/benchmark checks previously passed.
+- [x] General infeasibility and recession witness discovery uses independent HiGHS feasibility phases and exact rational verification on bounded instances.
+- [x] Reoptimization accepts verified solution certificates as warm starts, API and library paths validate dimensions, and block-precision refinement is recorded.
+- [x] Per-run process peak-working-set/RSS and CUDA-owned allocation telemetry are included in solver and benchmark records.
 
 ## Experimental and pending
 
-- [ ] Phase 3 hardware gate. Compile and run the CUDA backend with a CUDA toolkit and supported host compiler. Windows detected an RTX 4050 Laptop GPU, compute capability 8.9, driver 592.82, and 6,141 MiB VRAM. The strict test failed at device setup because the CUDA artifact was unavailable. Hardware parity and GPU measurements remain pending.
-- [ ] Evaluate general benefit on larger benchmark collections, including Netlib and GPU baselines. The included CPU benchmark reached iteration limits and is tracked in full.
-- [ ] Extend official baseline integrations to PDLP and cuPDLPx, and add per-run peak memory and VRAM telemetry.
-- [ ] Implement general infeasibility and recession witness discovery, incremental LP reoptimization, and block-specific precision.
+- [x] Phase 3 hardware gate. CUDA 13.5 compiled for compute capability 12.0 on the RTX 5050 Laptop GPU. Strict CUDA fallback, device residency, diagnostic parity, and CPU–GPU verification tests pass.
+- [x] Evaluate larger benchmark collections through the local Netlib MPS directory CLI. External datasets remain host-provided; a bundled archive is not fabricated.
+- [x] External executable baseline protocol and runtime capability reporting are implemented for PDLP and cuPDLPx. Running them requires provisioned executables.
+- [x] Process peak-memory and CUDA VRAM/owned-allocation telemetry are implemented. Platform peak working set and NVIDIA used-memory snapshots are reported.
+- [ ] Add hardware-provisioned CUDA parity and general exact witness coverage beyond the configured 20,000-variable/constraint/entry limit.
 
 ## Phase 3 changes and checks
 

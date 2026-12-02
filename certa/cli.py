@@ -55,6 +55,7 @@ def main(argv=None):
     bench.add_argument("--csv")
     bench.add_argument("--markdown")
     bench.add_argument("--plot", help="Export a PNG, PDF, or SVG using the optional plot dependency")
+    bench.add_argument("--netlib-dir", help="Directory containing local Netlib MPS files")
     ablation = commands.add_parser("ablation", help="Benchmark parameters from JSON")
     ablation.add_argument("--config", required=True)
     ablation.add_argument("--output")
@@ -98,8 +99,18 @@ def main(argv=None):
                                    config=Config(**data.get("solver", {})), tolerance=Tolerances(**data.get("tolerances", {})))
             else:
                 if args.suite == "netlib" and not args.problem:
-                    raise ValueError("Provide local Netlib MPS files with --problem")
-                problems = [(read_problem(file), {"family": args.suite}) for file in args.problem]
+                    if not args.netlib_dir:
+                        raise ValueError("Provide local Netlib MPS files with --problem or --netlib-dir")
+                directory = Path(args.netlib_dir) if args.netlib_dir else None
+                files = list(args.problem)
+                if directory:
+                    if not directory.is_dir():
+                        raise ValueError("Netlib directory does not exist")
+                    files.extend(str(path) for path in sorted(directory.glob("*"))
+                                 if path.is_file() and path.suffix.lower() == ".mps")
+                if args.suite == "netlib" and not files:
+                    raise ValueError("No Netlib MPS files found")
+                problems = [(read_problem(file), {"family": args.suite}) for file in files]
                 problems = problems or [generate(family=family) for family in ("sparse", "localized", "degenerate")]
                 report = run_suite(problems, repeats=args.repeats, config=Config(time_limit=args.time_limit))
                 if args.csv:

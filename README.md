@@ -73,6 +73,7 @@ JSON accepts a dense two-dimensional `A` or sparse zero-based `entries` triplets
 ## Research notes and results
 
 - [Algorithm design and correctness](docs/algorithms.md)
+- [Algorithms used by the system](docs/algorithms-used.md)
 - [Experimental methodology and limitations](docs/evaluation.md)
 - [Measured benchmark summary](examples/benchmark-results.md) and [raw CSV](examples/benchmark-results.csv) and [benchmark plot](examples/benchmark-results.png)
 - [Development plan](DEVELOPMENT_PLAN.md) and [implementation status](IMPLEMENTATION_STATUS.md)

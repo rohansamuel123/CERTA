@@ -70,7 +70,9 @@ def _cuda_library():
     directories = []
     if os.name == "nt":
         toolkit = os.environ.get("CUDA_PATH")
-        paths = [os.environ.get("CERTA_CUDA_DLL_DIR"), str(Path(toolkit) / "bin") if toolkit else None]
+        paths = [os.environ.get("CERTA_CUDA_DLL_DIR"),
+                 str(Path(toolkit) / "bin" / "x64") if toolkit else None,
+                 str(Path(toolkit) / "bin") if toolkit else None]
         for path in dict.fromkeys(paths):
             if path and Path(path).is_absolute() and Path(path).is_dir():
                 try:

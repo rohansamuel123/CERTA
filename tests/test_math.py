@@ -5,7 +5,7 @@ import numpy as np
 from certa.model import parse_problem, read_problem_text, standardize
 from certa.pdhg import PDHG
 from certa.quality import Tolerances, evaluate
-from certa.verify import certificate, checksum, verify
+from certa.verify import certificate, checksum, discover_witness, verify
 
 
 class MathTests(unittest.TestCase):
@@ -51,6 +51,17 @@ class MathTests(unittest.TestCase):
         lp = parse_problem({"entries": [], "b": [], "c": [-1]})
         doc = certificate(lp, [0], [1], Tolerances(), "fp64", kind="unbounded")
         self.assertEqual(verify(lp, doc)["status"], "UNBOUNDED_CERTIFIED")
+
+    def test_general_witness_discovery(self):
+        lp = parse_problem({"A": [[1, 1]], "b": [-1], "c": [0, 0]})
+        witness = discover_witness(lp, "infeasible", Tolerances())
+        self.assertIsNotNone(witness)
+        self.assertEqual(verify(lp, witness, exact=True)["status"], "INFEASIBLE_CERTIFIED")
+
+        lp = parse_problem({"A": [[0]], "b": [0], "c": [-1]})
+        witness = discover_witness(lp, "unbounded", Tolerances())
+        self.assertIsNotNone(witness)
+        self.assertEqual(verify(lp, witness, exact=True)["status"], "UNBOUNDED_CERTIFIED")
 
     def test_mps(self):
         lp = read_problem_text("""NAME SAMPLE

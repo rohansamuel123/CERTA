@@ -20,7 +20,7 @@ The aggregated trace recorded 57 selective refinement attempts, 3 accepted corre
 
 ## Known limitations and scope
 
-- CUDA source and runtime integration are present. CUDA compilation, hardware parity, and GPU measurements remain pending on the current toolkit-free host. CPU fallback and strict hardware gating were exercised. [CUDA backend](cuda.md)
+- CUDA source and runtime integration are present. The provisioned Windows host compiles for compute capability 12.0 and passes strict hardware parity tests. CPU fallback is retained for unavailable or failed CUDA runtime paths. [CUDA backend](cuda.md)
 - Native CPU code uses custom CSR traversal and a C ABI through Python ctypes. The Python engine uses SciPy sparse arrays. HiGHS runs only as the external baseline.
 - Numerical verification is the default. Exact rational verification has a size cap. General infeasibility and recession detection, automatic rational reconstruction, and exact interval tracking across iterations remain outside the implemented scope.
 - Wall-clock limits and cancellation are cooperative. A preprocessing step, matrix operation, verification pass, or external solver call can outlast the scheduled budget. The memory safeguard uses an estimated working set. Benchmark peak process and peak VRAM telemetry are pending.

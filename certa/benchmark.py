@@ -5,10 +5,14 @@ from dataclasses import replace
 from datetime import datetime, timezone
 import csv
 import ctypes
+import json
+import shlex
+import tempfile
 from functools import lru_cache
 import io
 import os
 import platform
+from pathlib import Path
 import subprocess
 from statistics import median
 import time
@@ -21,7 +25,7 @@ from scipy.optimize import linprog
 from .model import parse_problem, standardize
 from .native import capabilities, cuda_runtime_info
 from .quality import Tolerances
-from .solver import Config, VERIFIED, solve
+from .solver import Config, VERIFIED, peak_process_bytes, solve
 from .verify import certificate, verify
 
 
@@ -95,11 +99,12 @@ def hardware():
             pass
     gpu = []
     try:
-        query = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total,driver_version,compute_cap",
+        query = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total,memory.used,driver_version,compute_cap",
                                 "--format=csv,noheader,nounits"], capture_output=True, text=True,
                                check=True, timeout=2)
-        for name, capacity, driver, compute in csv.reader(query.stdout.splitlines(), skipinitialspace=True):
-            gpu.append({"name": name, "memory_mib": int(capacity), "driver": driver, "compute_capability": compute})
+        for name, capacity, used, driver, compute in csv.reader(query.stdout.splitlines(), skipinitialspace=True):
+            gpu.append({"name": name, "memory_mib": int(capacity), "used_mib": int(used),
+                        "driver": driver, "compute_capability": compute})
     except (OSError, subprocess.SubprocessError, ValueError):
         pass
     return {"physical_memory_bytes": memory, "gpu": gpu}
@@ -108,7 +113,16 @@ def hardware():
 def machine():
     return {**hardware(),"system": platform.platform(), "machine": platform.machine(), "processor": platform.processor(),
             "python": platform.python_version(), "numpy": np.__version__, "scipy": scipy.__version__,
-            "backends": capabilities(), "cuda_runtime": cuda_runtime_info()}
+            "backends": capabilities(), "cuda_runtime": cuda_runtime_info(),
+            "baselines": {
+                "PDLP": {"available": bool(os.environ.get("CERTA_PDLP_COMMAND")),
+                         "reason": ("Set CERTA_PDLP_COMMAND to a local executable. "
+                                    "The executable receives a JSON problem and optional JSON x/y result")},
+                "cuPDLPx": {"available": bool(os.environ.get("CERTA_CUPDLPX_COMMAND")),
+                            "reason": ("Set CERTA_CUPDLPX_COMMAND to a local executable. "
+                                       "The executable receives a JSON problem and optional JSON x/y result")},
+            },
+            "peak_process_bytes": peak_process_bytes()}
 
 
 def external(problem, tolerance, time_limit):
@@ -129,6 +143,57 @@ def external(problem, tolerance, time_limit):
             "iterations": candidate.nit, "detail": candidate.message}
 
 
+def executable_baseline(problem, tolerance, time_limit, command, baseline_name):
+    """Run a local external solver via a documented JSON/stdout protocol."""
+    start = time.perf_counter()
+    if not command:
+        return {"status": "UNAVAILABLE", "detail": f"{baseline_name} executable is not configured",
+                "runtime": 0.0}
+    argv = shlex.split(command, posix=True)
+    with tempfile.TemporaryDirectory(prefix="certa-baseline-") as directory:
+        path = Path(directory) / "problem.json"
+        path.write_text(json.dumps(problem.payload(), allow_nan=False), encoding="utf-8")
+        expanded = [arg.replace("{problem}", str(path)).replace("{time_limit}", str(time_limit))
+                    for arg in argv]
+        if "{problem}" not in " ".join(argv):
+            expanded.extend(["--problem", str(path), "--time-limit", str(time_limit)])
+        try:
+            completed = subprocess.run(expanded, capture_output=True, text=True, timeout=max(time_limit + 5, 5),
+                                       check=False)
+        except (OSError, subprocess.SubprocessError) as error:
+            return {"status": "UNAVAILABLE", "detail": f"{baseline_name} launch failed: {error}",
+                    "runtime": time.perf_counter() - start}
+    elapsed = time.perf_counter() - start
+    if completed.returncode != 0:
+        detail = completed.stderr.strip() or completed.stdout.strip() or f"Exit code {completed.returncode}"
+        return {"status": "NUMERICAL_FAILURE", "runtime": elapsed, "detail": detail,
+                "iterations": 0}
+    try:
+        output = json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        return {"status": "NUMERICAL_FAILURE", "runtime": elapsed,
+                "detail": f"{baseline_name} returned invalid JSON: {error}"}
+    if isinstance(output, dict) and "solution" in output and isinstance(output["solution"], dict):
+        output = {**output, **output["solution"]}
+    x = output.get("x")
+    y = output.get("y")
+    checked = None
+    if x is not None and y is not None:
+        doc = certificate(problem, [float(v) for v in x], [float(v) for v in y],
+                          tolerance, "fp64")
+        try:
+            checked = verify(problem, doc, tolerance=tolerance)
+        except (ValueError, KeyError, TypeError) as error:
+            return {"status": "NUMERICAL_FAILURE", "runtime": elapsed,
+                    "detail": f"{baseline_name} certificate rejected: {error}"}
+    status = checked["status"] if checked else output.get("status", "UNVERIFIED")
+    return {"status": status, "runtime": elapsed,
+            "metrics": checked.get("metrics") if checked else output.get("metrics"),
+            "time_to_verified": elapsed if checked and checked["status"] in VERIFIED else None,
+            "iterations": int(output.get("iterations", 0)),
+            "detail": output.get("detail", f"{baseline_name} external result")}
+
+
 def run_suite(problems, *, repeats=2, config=None, tolerance=None, emit=None, cancelled=None):
     if not 1 <= repeats <= 20:
         raise ValueError("Repeats must be between 1 and 20")
@@ -147,6 +212,12 @@ def run_suite(problems, *, repeats=2, config=None, tolerance=None, emit=None, ca
         "CERTA without preprocessing": replace(config, strategy="adaptive", preprocessing=False),
         "HiGHS": None,
     }
+    pdlp_command = os.environ.get("CERTA_PDLP_COMMAND")
+    cupdlpx_command = os.environ.get("CERTA_CUPDLPX_COMMAND")
+    if pdlp_command:
+        variants["PDLP"] = ("executable", pdlp_command, "PDLP")
+    if cupdlpx_command:
+        variants["cuPDLPx"] = ("executable", cupdlpx_command, "cuPDLPx")
     cuda = capabilities()["cuda"]
     records = []
     for problem, metadata in problems:
@@ -156,6 +227,13 @@ def run_suite(problems, *, repeats=2, config=None, tolerance=None, emit=None, ca
                     break
                 if name.startswith("CUDA") and not cuda:
                     outcome = {"status": "UNAVAILABLE", "detail": "CUDA backend unavailable"}
+                elif isinstance(settings, tuple) and settings and settings[0] == "executable":
+                    _, command, baseline_name = settings
+                    try:
+                        outcome = executable_baseline(problem, tolerance, config.time_limit,
+                                                      command, baseline_name)
+                    except (ValueError, RuntimeError, MemoryError) as error:
+                        outcome = {"status": "NUMERICAL_FAILURE", "detail": str(error)}
                 else:
                     try:
                         outcome = (solve(problem, settings, tolerance, cancelled=cancelled) if settings else
@@ -171,7 +249,8 @@ def run_suite(problems, *, repeats=2, config=None, tolerance=None, emit=None, ca
                 keep = ("status", "runtime", "iterations", "backend", "precision", "time_to_feasible",
                         "time_to_verified", "verification_seconds", "gpu_kernel_seconds", "gpu_transfer_seconds",
                         "gpu_upload_seconds", "gpu_download_seconds", "gpu_diagnostic_seconds", "gpu_iterations",
-                        "gpu_owned_peak_bytes", "gpu_fallback", "solver_status", "fallback", "detail")
+                        "gpu_owned_peak_bytes", "peak_process_bytes", "gpu_fallback", "solver_status",
+                        "fallback", "detail")
                 record = {**metadata, "problem": problem.name, "hash": problem.digest(), "rows": problem.A.shape[0],
                           "variables": problem.A.shape[1], "density": problem.A.nnz / max(np.prod(problem.A.shape), 1),
                           "variant": name, "repeat": repeat, **{k: outcome.get(k) for k in keep},
